@@ -1,135 +1,119 @@
-cmake_minimum_required(VERSION 3.15...4.1)
+# Find dependencies
+list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 
-project(RecastNavigation
-    DESCRIPTION "Industry-standard navigation-mesh toolset for games"
-    LANGUAGES C CXX)
+find_package(OpenGL REQUIRED)
 
-# lib versions
-set(SOVERSION 1)
-set(LIB_VERSION 1.6.0)
-string(REPLACE "." "," LIB_VERSION_NUM "${LIB_VERSION}.0")
-
-# Build options
-option(RECASTNAVIGATION_DEMO "Build demo" ON)
-option(RECASTNAVIGATION_TESTS "Build tests" ON)
-option(RECASTNAVIGATION_EXAMPLES "Build examples" ON)
-option(RECASTNAVIGATION_DT_POLYREF64 "Use 64bit polyrefs instead of 32bit for Detour" OFF)
-option(RECASTNAVIGATION_DT_VIRTUAL_QUERYFILTER "Use dynamic dispatch for dtQueryFilter in Detour to allow for custom filters" OFF)
-set(RECASTNAVIGATION_ENABLE_ASSERTS "$<CONFIG:Debug>" CACHE STRING "Condition to enable custom recastnavigation asserts, evaluated as generator expression")
-option(RECASTNAVIGATION_ENABLE_FAST_MATH "Enable faster math calculations." OFF)
-
-# dll export
-if (MSVC AND BUILD_SHARED_LIBS)
-    set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)
-endif()
-
-include(CMakePackageConfigHelpers)
-include(GNUInstallDirs)
-
-# Warnings as errors for first-party code
-if(MSVC)
-    add_compile_options(/W3 /WX /wd4351)
-    add_compile_definitions(_CRT_SECURE_NO_WARNINGS _HAS_EXCEPTIONS=0)
+# SDL2 setup - platform specific
+if(WIN32)
+	if(NOT SDL2_ROOT_DIR)
+		set(SDL2_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Contrib/SDL")
+	endif()
+	find_package(SDL2 REQUIRED)
+elseif(APPLE)
+	if(NOT SDL2_ROOT_DIR)
+		set(SDL2_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Bin")
+	endif()
+	set(SDL2_FRAMEWORK_PATH "${SDL2_ROOT_DIR}/SDL2.framework")
+	# Use the framework's Headers directory for <SDL.h> style includes
+	set(SDL2_INCLUDE_DIR "${SDL2_FRAMEWORK_PATH}/Headers")
+	# Also add the parent so <SDL2/SDL.h> style includes work (used internally by SDL headers)
+	set(SDL2_INCLUDE_DIR_PARENT "${SDL2_ROOT_DIR}")
 else()
-    add_compile_options(-Wall -Wextra -Werror)
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-        # Disable -Werror for maybe-uninitialized as it produces false positives
-        add_compile_options(-Wno-error=maybe-uninitialized)
-    endif()
+	# Linux - use system SDL2
+	find_package(SDL2 REQUIRED)
 endif()
 
-# Fast math with RC_FAST_MATH define
-if (RECASTNAVIGATION_ENABLE_FAST_MATH)
-    if(MSVC)
-        add_compile_options(/fp:fast)
-    else()
-        add_compile_options(-ffast-math)
-    endif()
-    add_compile_definitions(RC_FAST_MATH)
-endif()
+# Build the third-party Contrib library (must come after SDL2 setup since it uses SDL2 variables)
+add_subdirectory(Contrib)
 
-# Disable RTTI and exceptions for library code
-if(MSVC)
-    string(REPLACE "/GR" "/GR-" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
-    string(REPLACE "/EHsc" "/EHs-c-" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+# RecastDemo executable
+if(WIN32)
+	add_executable(RecastDemo WIN32)
+elseif(APPLE)
+	add_executable(RecastDemo MACOSX_BUNDLE)
 else()
-    add_compile_options(-fno-rtti -fno-exceptions)
+	add_executable(RecastDemo)
 endif()
 
-# Debug symbols
-set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:ProgramDatabase>")
-if(NOT MSVC)
-    add_compile_options(-g)
+target_sources(RecastDemo PRIVATE
+	Source/AppState.cpp
+	Source/InputGeom.cpp
+	Source/main.cpp
+	Source/PartitionedMesh.cpp
+	Source/PerfTimer.cpp
+	Source/Sample.cpp
+	Source/Sample_SoloMesh.cpp
+	Source/Sample_TempObstacles.cpp
+	Source/Sample_TileMesh.cpp
+	Source/SampleInterfaces.cpp
+	Source/TestCase.cpp
+	Source/Tool_ConvexVolume.cpp
+	Source/Tool_Crowd.cpp
+	Source/Tool_NavMeshPrune.cpp
+	Source/Tool_NavMeshTester.cpp
+	Source/Tool_OffMeshConnection.cpp
+	Source/ValueHistory.cpp
+)
+
+target_include_directories(RecastDemo PRIVATE
+	${CMAKE_CURRENT_SOURCE_DIR}/Include
+)
+
+set_target_properties(RecastDemo PROPERTIES
+	CXX_STANDARD 20
+	CXX_STANDARD_REQUIRED ON
+	CXX_EXTENSIONS OFF
+)
+
+# Platform-specific compiler options
+if(APPLE)
+	# Suppress deprecated OpenGL warnings (gluPerspective, gluProject, etc.)
+	target_compile_options(RecastDemo PRIVATE -Wno-deprecated-declarations)
 endif()
 
-configure_file(
-    "${RecastNavigation_SOURCE_DIR}/version.h.in"
-    "${RecastNavigation_BINARY_DIR}/version.h")
-install(FILES "${RecastNavigation_BINARY_DIR}/version.h" DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/recastnavigation)
-
-# Needed for recastnavigation.pc.in
-set(prefix ${CMAKE_INSTALL_PREFIX})
-set(exec_prefix "\${prefix}")
-set(libdir "${CMAKE_INSTALL_FULL_LIBDIR}")
-set(bindir "${CMAKE_INSTALL_FULL_BINDIR}")
-set(includedir "${CMAKE_INSTALL_FULL_INCLUDEDIR}")
-set(PACKAGE_VERSION "${LIB_VERSION}")
-if (RECASTNAVIGATION_DT_POLYREF64)
-    set(PKG_CONFIG_CFLAGS "${PKG_CONFIG_CFLAGS} -DDT_POLYREF64")
-endif()
-if (RECASTNAVIGATION_DT_VIRTUAL_QUERYFILTER)
-    set(PKG_CONFIG_CFLAGS "${PKG_CONFIG_CFLAGS} -DDT_VIRTUAL_QUERYFILTER")
-endif()
-configure_file(
-    "${RecastNavigation_SOURCE_DIR}/recastnavigation.pc.in"
-    "${RecastNavigation_BINARY_DIR}/recastnavigation.pc"
-    @ONLY
-)
-install(FILES "${RecastNavigation_BINARY_DIR}/recastnavigation.pc" DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
-
-add_subdirectory(DebugUtils)
-add_subdirectory(Detour)
-add_subdirectory(DetourCrowd)
-add_subdirectory(DetourTileCache)
-add_subdirectory(Recast)
-
-configure_package_config_file(
-    ${PROJECT_SOURCE_DIR}/recastnavigation-config.cmake.in
-    recastnavigation-config.cmake
-    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/recastnavigation
+# Link libraries
+target_link_libraries(RecastDemo PRIVATE
+	OpenGL::GL
+	OpenGL::GLU
+	Contrib
+	RecastNavigation::DebugUtils
+	RecastNavigation::Detour
+	RecastNavigation::DetourCrowd
+	RecastNavigation::DetourTileCache
+	RecastNavigation::Recast
 )
 
-write_basic_package_version_file(
-    recastnavigation-config-version.cmake
-    VERSION ${LIB_VERSION}
-    COMPATIBILITY AnyNewerVersion
-)
-
-export(
-    EXPORT recastnavigation-targets
-    NAMESPACE RecastNavigation::
-    FILE recastnavigation-targets.cmake
-)
-
-install(
-    EXPORT recastnavigation-targets
-    NAMESPACE RecastNavigation::
-    FILE recastnavigation-targets.cmake
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/recastnavigation
-)
-
-install(
-    FILES
-        ${PROJECT_BINARY_DIR}/recastnavigation-config.cmake
-        ${PROJECT_BINARY_DIR}/recastnavigation-config-version.cmake
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/recastnavigation
-)
-
-if (RECASTNAVIGATION_DEMO)
-    add_subdirectory(RecastDemo)
+# SDL2 linking - platform specific
+if(APPLE)
+	target_link_libraries(RecastDemo PRIVATE "-F${SDL2_ROOT_DIR} -framework SDL2")
+	target_include_directories(RecastDemo PRIVATE ${SDL2_INCLUDE_DIR} ${SDL2_INCLUDE_DIR_PARENT})
+else()
+	target_link_libraries(RecastDemo PRIVATE SDL2::SDL2 SDL2::SDL2main)
 endif()
 
-if (RECASTNAVIGATION_TESTS)
-    enable_testing()
-    add_subdirectory(Tests)
+# Copy runtime files to build directory
+if(WIN32)
+	add_custom_command(TARGET RecastDemo POST_BUILD
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_RUNTIME_LIBRARY}" $<TARGET_FILE_DIR:RecastDemo>/
+		COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/Bin/Meshes $<TARGET_FILE_DIR:RecastDemo>/Meshes
+		COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/Bin/TestCases $<TARGET_FILE_DIR:RecastDemo>/TestCases
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/Bin/DroidSans.ttf $<TARGET_FILE_DIR:RecastDemo>/
+	)
+else()
+	file(COPY Bin/Meshes DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
+	file(COPY Bin/TestCases DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
+	file(COPY Bin/DroidSans.ttf DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
+endif()
+
+# Installation
+install(TARGETS RecastDemo
+	RUNTIME DESTINATION bin
+	BUNDLE DESTINATION bin
+)
+install(DIRECTORY Bin/Meshes DESTINATION bin)
+install(DIRECTORY Bin/TestCases DESTINATION bin)
+install(FILES Bin/DroidSans.ttf DESTINATION bin)
+
+if(WIN32)
+	install(FILES "${SDL2_RUNTIME_LIBRARY}" DESTINATION bin)
 endif()
